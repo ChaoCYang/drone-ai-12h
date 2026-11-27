@@ -1,0 +1,1249 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>四軸無人機飛行模擬器</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+:root{
+  --hull:#1b2833;          /* 機殼深板岩 */
+  --hull-2:#243440;
+  --hull-3:#2f4453;
+  --line:#3d5768;
+  --osd:#ffb547;           /* OSD 琥珀讀數 */
+  --osd-dim:#8a6b3c;
+  --stick:#5fd0d8;         /* 操控輸入青 */
+  --ok:#7bd88f;
+  --warn:#ff5d52;
+  --ink:#e8f0f5;
+  --ink-dim:#93a8b8;
+  --num:"SFMono-Regular",Menlo,Consolas,"Roboto Mono",monospace;
+  --sans:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--hull);font-family:var(--sans);color:var(--ink)}
+canvas#scene{position:fixed;inset:0;display:block;touch-action:none}
+
+/* ---------- 通用面板 ---------- */
+.panel{
+  background:linear-gradient(180deg,rgba(36,52,64,.94),rgba(23,34,43,.94));
+  border:1px solid var(--line);border-radius:3px;
+  box-shadow:0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter:blur(6px);
+}
+.cap{font-size:11px;letter-spacing:.06em;color:var(--ink-dim);font-weight:500}
+.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+
+/* ---------- 左上 遙測 ---------- */
+#tele{position:fixed;left:12px;top:12px;width:210px;padding:10px 12px 12px;z-index:5}
+#tele h1{font-size:13px;font-weight:600;letter-spacing:.02em;margin-bottom:8px;color:var(--ink)}
+#tele h1 span{color:var(--ink-dim);font-weight:400;font-size:11px}
+.row{display:flex;align-items:baseline;justify-content:space-between;padding:3px 0}
+.row .v{font-family:var(--num);font-variant-numeric:tabular-nums;font-size:19px;color:var(--osd);line-height:1.1}
+.row .v small{font-size:10px;color:var(--osd-dim);margin-left:2px}
+.bar{height:5px;background:#121c24;border:1px solid var(--line);border-radius:2px;overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--ok);transition:width .2s linear}
+.bar.low i{background:var(--warn)}
+
+/* 姿態儀 */
+#ai{position:relative;width:100%;height:74px;margin:8px 0 4px;border:1px solid var(--line);border-radius:2px;overflow:hidden;background:#0e161d}
+#aiIn{position:absolute;left:-60%;top:-60%;width:220%;height:220%}
+#aiIn .sky{position:absolute;left:0;top:0;width:100%;height:50%;background:linear-gradient(180deg,#2f6f9e,#5ea3cf)}
+#aiIn .gnd{position:absolute;left:0;top:50%;width:100%;height:50%;background:linear-gradient(180deg,#6a5a3a,#3d3421)}
+#aiIn .hz{position:absolute;left:0;top:50%;width:100%;height:1px;background:rgba(255,255,255,.8)}
+#ai .fix{position:absolute;left:50%;top:50%;width:44px;height:1px;background:var(--osd);transform:translate(-50%,-50%);box-shadow:0 0 6px rgba(255,181,71,.6)}
+#ai .fix::before,#ai .fix::after{content:"";position:absolute;top:-3px;width:1px;height:7px;background:var(--osd)}
+#ai .fix::before{left:0}#ai .fix::after{right:0}
+#ai .hdg{position:absolute;left:0;right:0;bottom:0;text-align:center;font-family:var(--num);font-size:11px;color:var(--ink);
+  background:rgba(14,22,29,.72);padding:1px 0;border-top:1px solid var(--line)}
+
+/* ---------- 右上 工具列 ---------- */
+#tools{position:fixed;right:12px;top:12px;display:flex;flex-direction:column;gap:6px;align-items:flex-end;z-index:6}
+.grp{display:flex;gap:4px;padding:4px;}
+button{font-family:var(--sans);font-size:12px;color:var(--ink-dim);background:var(--hull-2);
+  border:1px solid var(--line);border-radius:2px;padding:6px 9px;cursor:pointer;transition:.15s}
+button:hover{color:var(--ink);border-color:#557088}
+button:focus-visible{outline:2px solid var(--stick);outline-offset:1px}
+button.on{color:#0e161d;background:var(--osd);border-color:var(--osd);font-weight:600}
+
+/* ---------- 右側 混控解剖（主角） ---------- */
+#mix{position:fixed;right:12px;top:120px;width:246px;padding:12px;z-index:5}
+#mix .t{font-size:12px;font-weight:600;margin-bottom:2px}
+#mix .s{font-size:11px;color:var(--ink-dim);line-height:1.5;margin-bottom:10px}
+.quad{position:relative;width:100%;aspect-ratio:1/.86;margin-bottom:10px}
+.quad .frame{position:absolute;inset:14% 12%;border:1px dashed #40596b;border-radius:6px}
+.quad .hub{position:absolute;left:50%;top:50%;width:26px;height:18px;transform:translate(-50%,-50%);
+  background:var(--hull-3);border:1px solid var(--line);border-radius:2px}
+.quad .hub::after{content:"機頭";position:absolute;left:50%;top:-15px;transform:translateX(-50%);
+  font-size:9px;color:var(--warn);white-space:nowrap}
+.mtr{position:absolute;width:44px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.mtr .tube{width:16px;height:52px;background:#121c24;border:1px solid var(--line);border-radius:2px;
+  display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
+.mtr .tube i{display:block;background:var(--stick);height:0%}
+.mtr.hi .tube i{background:var(--osd)}
+.mtr .pc{font-family:var(--num);font-size:11px;color:var(--osd)}
+.mtr .lb{font-size:9px;color:var(--ink-dim)}
+.mtr.fl{left:2%;top:4%}.mtr.fr{right:2%;top:4%}
+.mtr.rl{left:2%;bottom:4%}.mtr.rr{right:2%;bottom:4%}
+.eq{font-family:var(--num);font-size:10.5px;line-height:1.85;color:var(--ink-dim);
+  border-top:1px solid var(--line);padding-top:8px}
+.eq b{color:var(--ink);font-weight:500}
+.eq .p{color:var(--ok)}.eq .n{color:var(--warn)}.eq .r{color:var(--osd)}
+
+/* ---------- 搖桿 ---------- */
+.pad{position:fixed;bottom:18px;width:132px;height:132px;border-radius:50%;
+  background:radial-gradient(circle at 50% 38%,rgba(47,68,83,.9),rgba(18,28,36,.92));
+  border:1px solid var(--line);box-shadow:inset 0 2px 10px rgba(0,0,0,.6);z-index:7;touch-action:none}
+#padL{left:18px}#padR{right:18px}
+.pad .knob{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;
+  background:radial-gradient(circle at 40% 32%,#7f9aad,#3a5162);border:1px solid #8fa9ba;
+  box-shadow:0 3px 8px rgba(0,0,0,.5)}
+.pad .ax{position:absolute;inset:0;border-radius:50%;
+  background:
+    linear-gradient(to right,transparent 49.4%,rgba(95,208,216,.22) 49.4% 50.6%,transparent 50.6%),
+    linear-gradient(to bottom,transparent 49.4%,rgba(95,208,216,.22) 49.4% 50.6%,transparent 50.6%)}
+.pad .tag{position:absolute;font-size:9.5px;color:var(--ink-dim);white-space:nowrap}
+.pad .tag.up{left:50%;top:5px;transform:translateX(-50%)}
+.pad .tag.dn{left:50%;bottom:5px;transform:translateX(-50%)}
+.pad .tag.lf{left:6px;top:50%;transform:translateY(-50%)}
+.pad .tag.rt{right:6px;top:50%;transform:translateY(-50%)}
+/* 搖桿拖曳把手與鎖定鈕 */
+.pad .grip{position:absolute;left:50%;top:-11px;transform:translateX(-50%);
+  width:40px;height:16px;border-radius:8px 8px 3px 3px;background:var(--hull-3);
+  border:1px solid var(--line);border-bottom:none;display:flex;align-items:center;
+  justify-content:center;gap:3px;cursor:grab;z-index:2;touch-action:none}
+.pad .grip:active{cursor:grabbing}
+.pad .grip i{width:3px;height:3px;border-radius:50%;background:var(--ink-dim)}
+.pad.locked .grip{cursor:default;opacity:.45}
+.pad.locked .grip:active{cursor:default}
+.pad .lock{position:absolute;right:-9px;top:-9px;width:22px;height:22px;border-radius:50%;
+  background:var(--hull-2);border:1px solid var(--line);color:var(--ink-dim);
+  font-size:11px;line-height:1;display:flex;align-items:center;justify-content:center;
+  cursor:pointer;z-index:3;padding:0}
+.pad .lock:hover{color:var(--ink);border-color:var(--stick)}
+.pad.locked .lock{color:var(--osd);border-color:var(--osd)}
+.pad.dragging{opacity:.9;box-shadow:0 8px 28px rgba(0,0,0,.6)}
+
+/* ---------- 中央 任務條 ---------- */
+#task{position:fixed;left:50%;top:12px;transform:translateX(-50%);display:flex;gap:14px;align-items:center;
+  padding:7px 14px;z-index:5;white-space:nowrap}
+#task .v{font-family:var(--num);font-size:15px;color:var(--osd)}
+#task .lb{font-size:10px;color:var(--ink-dim);margin-right:4px}
+
+/* ---------- 訊息 / 說明 ---------- */
+#msg{position:fixed;left:50%;top:44%;transform:translate(-50%,-50%);text-align:center;z-index:8;pointer-events:none;opacity:0;transition:opacity .25s}
+#msg.show{opacity:1}
+#msg .big{font-size:26px;font-weight:700;letter-spacing:.04em;color:var(--warn);text-shadow:0 2px 14px rgba(0,0,0,.8)}
+#msg .sub{font-size:13px;color:var(--ink);margin-top:6px;text-shadow:0 2px 8px rgba(0,0,0,.9)}
+
+#doc{position:fixed;inset:0;background:rgba(10,16,21,.78);z-index:20;display:flex;align-items:center;justify-content:center;padding:16px}
+#doc.hide{display:none}
+#docIn{max-width:660px;max-height:86vh;overflow:auto;padding:24px 26px 22px}
+#docIn h2{font-size:19px;font-weight:700;margin-bottom:4px}
+#docIn .lead{font-size:13px;color:var(--ink-dim);line-height:1.7;margin-bottom:16px}
+#docIn h3{font-size:13px;font-weight:600;color:var(--osd);margin:16px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+#docIn p,#docIn li{font-size:13px;line-height:1.85;color:var(--ink)}
+#docIn ul{padding-left:18px}
+#docIn table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+#docIn td{padding:5px 8px;border-bottom:1px solid #2c3f4d;vertical-align:top}
+#docIn td:first-child{color:var(--stick);white-space:nowrap;width:32%;font-family:var(--num)}
+#docIn .go{margin-top:20px;width:100%;padding:11px;font-size:14px;font-weight:600;color:#0e161d;background:var(--osd);border-color:var(--osd)}
+#docIn .note{font-size:11.5px;color:var(--ink-dim);line-height:1.7;margin-top:14px;padding:9px 11px;background:#16222b;border-left:2px solid var(--osd-dim)}
+
+/* ---------- AI 指令輸入口 ---------- */
+#cmd{position:fixed;left:12px;top:300px;width:210px;padding:11px 12px 12px;z-index:5;max-height:calc(100vh - 318px);overflow-y:auto}
+#cmd .ct{font-size:13px;font-weight:600;margin-bottom:2px}
+#cmd .ct span{color:var(--stick);font-weight:400;font-size:10px}
+#cmd .cs{font-size:10.5px;color:var(--ink-dim);line-height:1.55;margin-bottom:9px}
+.cmdrow{display:flex;gap:6px;margin-bottom:8px}
+#cmdIn{flex:1;min-width:0;background:#0e161d;border:1px solid var(--line);border-radius:2px;
+  color:var(--osd);font-size:20px;text-align:center;padding:5px 4px;font-variant-numeric:tabular-nums}
+#cmdIn:focus{outline:2px solid var(--stick);outline-offset:1px}
+#cmdSend{background:var(--osd);border-color:var(--osd);color:#0e161d;font-weight:600;padding:0 14px;font-size:13px}
+#cmdSend:hover{background:#ffc166}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:9px}
+.chip{font-size:11px;padding:4px 7px;background:var(--hull-2);border:1px solid var(--line);
+  border-radius:2px;color:var(--ink-dim);cursor:pointer}
+.chip:hover{color:var(--ink);border-color:#557088}
+.chip.on{background:var(--stick);border-color:var(--stick);color:#0e161d;font-weight:600}
+.bitmap{display:flex;gap:4px;margin-bottom:8px}
+.bitmap .bt{flex:1;text-align:center;border:1px solid var(--line);border-radius:2px;padding:4px 0;background:#0e161d}
+.bitmap .bt .bn{font-family:var(--num);font-size:15px;line-height:1}
+.bitmap .bt.on .bn{color:var(--ok)}
+.bitmap .bt.off .bn{color:#38505f}
+.bitmap .bt .bl{font-size:8.5px;color:var(--ink-dim);margin-top:3px;line-height:1.2}
+.cmdnow{font-size:11px;color:var(--osd);font-family:var(--num);
+  background:#16222b;border:1px solid var(--line);border-radius:2px;padding:5px 7px;margin-bottom:8px}
+.autobtn{width:100%;font-size:11px;padding:7px}
+.autobtn.on{background:var(--ok);border-color:var(--ok);color:#0e161d;font-weight:600}
+/* CSV 載入區 */
+.csvbox{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.csvhead{font-size:11px;color:var(--stick);font-weight:600;margin-bottom:7px}
+.csvdrop{position:relative;border:1px dashed #40596b;border-radius:3px;padding:12px 8px;text-align:center;
+  font-size:10.5px;color:var(--ink-dim);cursor:pointer;transition:.15s;line-height:1.4}
+.csvdrop:hover,.csvdrop.over{border-color:var(--stick);color:var(--ink);background:rgba(95,208,216,.06)}
+.csvdrop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.csvpanel{display:none;margin-top:8px}
+.csvpanel.on{display:block}
+.csvmeta{display:flex;justify-content:space-between;align-items:baseline;font-size:10px;color:var(--ink-dim);margin-bottom:6px}
+.csvmeta #csvName{color:var(--ink);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.csvmeta #csvCount{color:var(--osd)}
+.csvbar{height:4px;background:#0e161d;border:1px solid var(--line);border-radius:2px;overflow:hidden;margin-bottom:6px}
+.csvbar i{display:block;height:100%;width:0%;background:var(--stick);transition:width .08s linear}
+.csvframe{display:flex;justify-content:space-between;font-size:10.5px;margin-bottom:8px}
+.csvframe #csvFrame{color:var(--ink-dim)}
+.csvframe #csvCmd{color:var(--osd)}
+.csvctrl{display:flex;gap:5px;align-items:center}
+.csvctrl button{flex:1;font-size:11px;padding:6px 4px}
+#csvPlay.on{background:var(--ok);border-color:var(--ok);color:#0e161d;font-weight:600}
+.csvspeed{font-size:9.5px;color:var(--ink-dim);display:flex;flex-direction:column;gap:2px}
+.csvspeed select{background:var(--hull-2);border:1px solid var(--line);color:var(--ink);font-size:10px;border-radius:2px;padding:2px}
+
+@media (max-width:900px){
+  #mix{display:none}
+  #mix.open{display:block;top:auto;bottom:170px;right:8px;width:220px}
+  #tele{width:172px;padding:8px 10px 10px}
+  .row .v{font-size:16px}
+  #ai{height:58px}
+  .pad{width:112px;height:112px}
+  #cmd{top:auto;bottom:150px;left:8px;width:170px;padding:8px 10px 10px;max-height:62vh;overflow-y:auto}
+  #cmd .cs{display:none}
+  #cmd .chips{gap:3px}
+  #cmd .chip{font-size:10px;padding:3px 6px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<!-- 遙測 -->
+<section class="panel" id="tele">
+  <h1>飛行遙測 <span id="modeName">自穩</span></h1>
+  <div id="ai">
+    <div id="aiIn"><div class="sky"></div><div class="gnd"></div><div class="hz"></div></div>
+    <div class="fix"></div>
+    <div class="hdg" id="hdg">機頭 000°</div>
+  </div>
+  <div class="row"><span class="cap">高度</span><span class="v num" id="vAlt">0.0<small>m</small></span></div>
+  <div class="row"><span class="cap">對地速度</span><span class="v num" id="vSpd">0.0<small>m/s</small></span></div>
+  <div class="row"><span class="cap">升降率</span><span class="v num" id="vVs">0.0<small>m/s</small></span></div>
+  <div class="row"><span class="cap">傾角</span><span class="v num" id="vTilt">0<small>°</small></span></div>
+  <div class="row"><span class="cap">電量</span><span class="v num" id="vBat">100<small>%</small></span></div>
+  <div class="bar" id="batBar"><i style="width:100%"></i></div>
+</section>
+
+<!-- 任務 -->
+<section class="panel" id="task">
+  <span><span class="lb">關卡</span><span class="v" id="vGate">0/6</span></span>
+  <span><span class="lb">時間</span><span class="v" id="vTime">00:00.0</span></span>
+  <span><span class="lb">墜機</span><span class="v" id="vCrash">0</span></span>
+</section>
+
+<!-- 工具列 -->
+<div id="tools">
+  <div class="grp panel">
+    <button id="cam1" class="on">跟隨</button>
+    <button id="cam2">機上視角</button>
+    <button id="cam3">地面觀測</button>
+  </div>
+  <div class="grp panel">
+    <button id="mode0">手動</button>
+    <button id="mode1" class="on">自穩</button>
+    <button id="mode2">定高</button>
+  </div>
+  <div class="grp panel">
+    <button id="btnWind">風速 0</button>
+    <button id="btnMix">混控</button>
+    <button id="btnReset">重置</button>
+    <button id="btnDoc">說明</button>
+  </div>
+</div>
+
+<!-- AI 指令輸入口（銜接 YOLO 位元編碼） -->
+<section class="panel" id="cmd">
+  <div class="ct">AI 指令輸入 <span>YOLO → 無人機</span></div>
+  <div class="cs">YOLO 偵測結果編成一個數字，送進來讓無人機自動執行。這裡的編碼跟 YOLO 課完全一樣。</div>
+  <div class="cmdrow">
+    <input id="cmdIn" class="num" type="number" min="0" max="7" value="1" inputmode="numeric">
+    <button id="cmdSend">送出</button>
+  </div>
+  <div class="chips">
+    <button class="chip" data-c="0">0 無</button>
+    <button class="chip" data-c="1">1 懸停</button>
+    <button class="chip" data-c="2">2 升高</button>
+    <button class="chip" data-c="4">4 繞行</button>
+    <button class="chip" data-c="3">3 升高+懸停</button>
+    <button class="chip" data-c="5">5 懸停+繞行</button>
+  </div>
+  <div class="bitmap" id="bitmap"></div>
+  <div class="cmdnow" id="cmdNow">目前指令：待命</div>
+  <button id="cmdAuto" class="autobtn">自動展示（循環送指令）</button>
+
+  <div class="csvbox">
+    <div class="csvhead">載入 YOLO 的 commands.csv</div>
+    <div id="csvDrop" class="csvdrop">
+      <span>把 CSV 拖進來，或點擊選檔</span>
+      <input id="csvFile" type="file" accept=".csv,text/csv">
+    </div>
+    <div id="csvPanel" class="csvpanel">
+      <div class="csvmeta"><span id="csvName">—</span><span id="csvCount" class="num"></span></div>
+      <div class="csvbar"><i id="csvBar"></i></div>
+      <div class="csvframe"><span id="csvFrame" class="num">幀 0 / 0</span><span id="csvCmd" class="num">指令 —</span></div>
+      <div class="csvctrl">
+        <button id="csvPlay">▶ 播放</button>
+        <button id="csvStop">■ 停止</button>
+        <label class="csvspeed">速度
+          <select id="csvSpeed">
+            <option value="4">慢 4fps</option>
+            <option value="8" selected>中 8fps</option>
+            <option value="15">快 15fps</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 混控解剖 -->
+<section class="panel" id="mix">
+  <div class="t">混控與馬達出力</div>
+  <div class="s">四顆馬達各自的轉速，是油門加上三個姿態指令的疊加結果。</div>
+  <div class="quad">
+    <div class="frame"></div><div class="hub"></div>
+    <div class="mtr fl"><div class="tube"><i id="b1"></i></div><div class="pc num" id="p1">0%</div><div class="lb">左前 逆</div></div>
+    <div class="mtr fr"><div class="tube"><i id="b0"></i></div><div class="pc num" id="p0">0%</div><div class="lb">右前 順</div></div>
+    <div class="mtr rl"><div class="tube"><i id="b2"></i></div><div class="pc num" id="p2">0%</div><div class="lb">左後 順</div></div>
+    <div class="mtr rr"><div class="tube"><i id="b3"></i></div><div class="pc num" id="p3">0%</div><div class="lb">右後 逆</div></div>
+  </div>
+  <div class="eq" id="eq"></div>
+</section>
+
+<!-- 搖桿 -->
+<div class="pad" id="padL">
+  <div class="grip" data-grip="padL" title="拖曳移動搖桿"><i></i><i></i><i></i></div>
+  <button class="lock" data-lock="padL" title="鎖定／解鎖位置">🔓</button>
+  <div class="ax"></div>
+  <div class="tag up" id="tagLU">油門 ↑</div><div class="tag dn" id="tagLD">油門 ↓</div>
+  <div class="tag lf">左偏航</div><div class="tag rt">右偏航</div>
+  <div class="knob" id="knobL"></div>
+</div>
+<div class="pad" id="padR">
+  <div class="grip" data-grip="padR" title="拖曳移動搖桿"><i></i><i></i><i></i></div>
+  <button class="lock" data-lock="padR" title="鎖定／解鎖位置">🔓</button>
+  <div class="ax"></div>
+  <div class="tag up">前傾</div><div class="tag dn">後傾</div>
+  <div class="tag lf">左滾</div><div class="tag rt">右滾</div>
+  <div class="knob" id="knobR"></div>
+</div>
+
+<div id="msg"><div class="big" id="msgBig"></div><div class="sub" id="msgSub"></div></div>
+
+<!-- 說明 -->
+<div id="doc"><div class="panel" id="docIn">
+  <h2>四軸無人機飛行模擬器</h2>
+  <p class="lead">四顆螺旋槳只能往同一個方向出力，卻能讓機身前後左右自由移動。這個模擬器的目的，是把「你推搖桿」到「馬達轉速改變」到「機身傾斜」這條看不見的因果鏈攤開來給你看。右側面板會即時顯示四顆馬達的運算過程，飛的時候記得看一眼。</p>
+
+  <h3>它是怎麼飛起來的</h3>
+  <p>螺旋槳向下推空氣，機身得到向上的推力。四顆加起來大於重量就上升，等於重量就懸停。想往前飛，就讓後面兩顆轉快一點、前面兩顆轉慢一點，機身低頭，總推力方向跟著往前傾，於是產生水平分力。</p>
+  <p>偏航（機頭轉向）用的是另一個原理：螺旋槳轉動時會給機身一個反方向的扭力。對角線的兩顆一組正轉、另一組反轉，平常互相抵消；讓其中一組轉快一點，抵消不掉的反扭力就會把機身轉過去。這也是為什麼四軸的槳一定有正槳和反槳，裝錯就飛不起來。</p>
+
+  <h3>搖桿配置（Mode 2，台灣最常見）</h3>
+  <table>
+    <tr><td>左搖桿 上下</td><td>油門 — 控制總推力，也就是升降</td></tr>
+    <tr><td>左搖桿 左右</td><td>偏航 — 機頭原地左右轉</td></tr>
+    <tr><td>右搖桿 上下</td><td>俯仰 — 前傾往前飛、後傾往後飛</td></tr>
+    <tr><td>右搖桿 左右</td><td>滾轉 — 往左右橫移</td></tr>
+    <tr><td>鍵盤</td><td>W/S 油門、A/D 偏航、方向鍵 俯仰與滾轉</td></tr>
+    <tr><td>快速鍵</td><td>1/2/3 切視角、M 切模式、R 重置</td></tr>
+    <tr><td>移動搖桿</td><td>抓住搖桿頂端的小把手拖曳，可把它移到不擋字的位置；右上角的鎖頭鈕可鎖定位置避免誤觸。位置會自動記住。</td></tr>
+  </table>
+
+  <h3>三種飛行模式的差別</h3>
+  <ul>
+    <li><b>手動</b>：搖桿控制的是旋轉速度，放手後機身停在當下的傾角不會自己回正。真實世界的特技模式，也是初學者第一次摔機的地方。</li>
+    <li><b>自穩</b>：搖桿控制的是傾角，放手自動回到水平。飛控用陀螺儀持續修正，多數空拍機的預設。</li>
+    <li><b>定高</b>：在自穩之上，油門改成控制爬升率，放手自動維持高度。靠氣壓計或雷射測距。</li>
+  </ul>
+
+  <h3>AI 指令輸入：接住 YOLO 的輸出</h3>
+  <p>左側「AI 指令輸入」面板，用的是跟 YOLO 課<b>完全一樣的位元編碼</b>：偵測到某個類別就把對應的 bit 設成 1，多個可以用 OR 疊加成一個數字。送進來，無人機就自動執行 —— 這時你會看到機身真的傾斜、馬達出力改變，因為指令是去「推搖桿」，不是瞬間移動。</p>
+  <table>
+    <tr><td>0 · 0b000</td><td>降落 / 待命</td></tr>
+    <tr><td>1 · 0b001</td><td>bit0 → 懸停</td></tr>
+    <tr><td>2 · 0b010</td><td>bit1 → 升高到 12m</td></tr>
+    <tr><td>4 · 0b100</td><td>bit2 → 繞行一圈</td></tr>
+    <tr><td>3 · 0b011</td><td>升高 + 懸停（OR 疊加）</td></tr>
+    <tr><td>5 · 0b101</td><td>懸停 + 繞行</td></tr>
+  </table>
+  <p>按「自動展示」會每 5 秒循環送一個指令，上課時不必一直手動。<b>一碰搖桿或飛行鍵，就立刻切回人工控制</b>，方便你隨時示範「AI 接管 ↔ 人工接管」的切換。</p>
+  <div class="note">課堂串接建議：YOLO 課的輸出是一個編碼數字（例如偵測到 person 就輸出 1）。把那個數字填進這裡送出，學生就看到「AI 看見 → 無人機反應」的完整因果。這是 15 節課裡無人機應用最小、最穩的落點，不需要真機、射頻或法規負擔。</div>
+
+  <h3>試著觀察這幾件事</h3>
+  <ul>
+    <li>把油門推到懸停附近，看混控面板的四根柱子幾乎一樣高；此時輕推右搖桿，看兩根升、兩根降，但總和幾乎不變。</li>
+    <li>切到「地面觀測」視角，把機頭轉到面向自己再操作。你會發現左右完全反了 — 這是新手最常見的失控原因，真實飛行必須時刻掌握機頭方向。</li>
+    <li>把風速開到 6，在自穩模式下放手，看機身如何被吹走；再切到定高模式，比較高度守得住、水平位置卻守不住。</li>
+    <li>油門推到底急速拉升，注意某些馬達已經到 100%，這時再推姿態指令會發現機身反應變差 — 這就是飛控的「出力飽和」。</li>
+  </ul>
+
+  <div class="note">飛行法規提醒：台灣的遙控無人機受《民用航空法》與《遙控無人機管理規則》規範，一般包含最大飛行高度、禁航與管制區、日落後飛行限制，以及一定重量以上需完成註冊與檢驗。上課或實際外出飛行前，請以民航局公告的最新規定與活動空域圖為準。</div>
+
+  <button class="go" id="docGo">開始飛行</button>
+</div></div>
+
+<!-- 先綁說明視窗，避免主程式載入失敗時整個介面卡住 -->
+<script>
+(function(){
+  var d=document.getElementById('doc');
+  document.getElementById('docGo').addEventListener('click',function(){ d.classList.add('hide'); });
+  document.getElementById('btnDoc').addEventListener('click',function(){ d.classList.remove('hide'); });
+  if(typeof THREE==='undefined'){
+    document.getElementById('docIn').insertAdjacentHTML('afterbegin',
+      '<div class="note" style="border-left-color:#ff5d52;margin:0 0 14px">'
+     +'3D 繪圖函式庫沒有載入成功，模擬器無法啟動。請確認這台電腦可以連上 '
+     +'cdnjs.cloudflare.com；若在無網路的教室使用，請把 three.min.js 下載到本機，'
+     +'並把 &lt;script src&gt; 改成相對路徑。</div>');
+  }
+})();
+</script>
+
+<script>
+(function(){
+"use strict";
+if(typeof THREE==='undefined') return;
+const V3=THREE.Vector3, clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const D2R=Math.PI/180, R2D=180/Math.PI;
+
+/* ============ 物理參數 ============ */
+const G=9.81;
+const MAX_THRUST=21.6;          // 四顆全開時的加速度 m/s^2 (推重比約2.2)
+const HOVER=G/MAX_THRUST;       // 懸停油門 ≈0.454
+const TQ=18, TQ_YAW=7;          // 姿態/偏航角加速度增益
+const MAX_ANGLE=30*D2R, MAX_RATE=4.0, MAX_YAW=2.4;
+const DRAG_H=0.55, DRAG_V=0.75, ROT_DAMP=3.0;
+const GND=0.16, ALT_LIMIT=120;
+
+/* ============ 場景 ============ */
+const canvas=document.getElementById('scene');
+const renderer=new THREE.WebGLRenderer({canvas:canvas,antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0xa8c6dd,90,520);
+const camera=new THREE.PerspectiveCamera(62,1,0.1,1500);
+
+// 天空
+(function(){
+  const c=document.createElement('canvas'); c.width=4; c.height=256;
+  const g=c.getContext('2d'), grd=g.createLinearGradient(0,0,0,256);
+  grd.addColorStop(0,'#20507d'); grd.addColorStop(.55,'#6ea6cf'); grd.addColorStop(1,'#cfe0ec');
+  g.fillStyle=grd; g.fillRect(0,0,4,256);
+  const tx=new THREE.CanvasTexture(c);
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(700,24,16),
+    new THREE.MeshBasicMaterial({map:tx,side:THREE.BackSide,depthWrite:false})));
+})();
+
+scene.add(new THREE.HemisphereLight(0xbdd7ea,0x4a4535,0.85));
+const sun=new THREE.DirectionalLight(0xfff2dd,0.95);
+sun.position.set(60,90,40); sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);
+const sc=sun.shadow.camera; sc.left=-70;sc.right=70;sc.top=70;sc.bottom=-70;sc.near=1;sc.far=260;
+scene.add(sun);
+
+// 地面
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(900,900),
+  new THREE.MeshStandardMaterial({color:0x5d6b4a,roughness:1}));
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+const grid=new THREE.GridHelper(400,80,0x7d8a6b,0x6b7a58);
+grid.position.y=0.02; grid.material.transparent=true; grid.material.opacity=.5; scene.add(grid);
+
+// 起降墊
+(function(){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#2a2f33'; g.beginPath(); g.arc(128,128,126,0,7); g.fill();
+  g.strokeStyle='#ffb547'; g.lineWidth=7; g.beginPath(); g.arc(128,128,112,0,7); g.stroke();
+  g.fillStyle='#ffb547'; g.font='bold 150px sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+  g.fillText('H',128,134);
+  const pad=new THREE.Mesh(new THREE.CircleGeometry(3.2,48),
+    new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(c),roughness:.8}));
+  pad.rotation.x=-Math.PI/2; pad.position.set(0,0.03,8); scene.add(pad);
+})();
+
+// 建物（同時作為障礙物）
+const obstacles=[];
+[[-26,-14,10,16,10],[-30,10,8,9,12],[24,-8,12,22,12],[30,16,9,7,9],[-6,-42,14,13,14],[18,-40,10,18,10]]
+.forEach(function(b,i){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(b[2],b[3],b[4]),
+    new THREE.MeshStandardMaterial({color:i%2?0x8d8f88:0x9c9384,roughness:.9}));
+  m.position.set(b[0],b[3]/2,b[1]); m.castShadow=true; m.receiveShadow=true; scene.add(m);
+  const top=new THREE.Mesh(new THREE.BoxGeometry(b[2]+.5,.4,b[4]+.5),
+    new THREE.MeshStandardMaterial({color:0x5b5f5a,roughness:1}));
+  top.position.set(b[0],b[3]+.2,b[1]); top.castShadow=true; scene.add(top);
+  obstacles.push({x:b[0],z:b[1],hx:b[2]/2,hz:b[4]/2,h:b[3]+.4});
+});
+
+// 樹（提供高度與距離判斷的視覺參考）
+(function(){
+  const tm=new THREE.MeshStandardMaterial({color:0x3f6b3a,roughness:1});
+  const trm=new THREE.MeshStandardMaterial({color:0x5a4630,roughness:1});
+  for(let i=0;i<44;i++){
+    const a=Math.random()*Math.PI*2, r=26+Math.random()*140;
+    const x=Math.cos(a)*r, z=Math.sin(a)*r, h=3+Math.random()*4;
+    const tr=new THREE.Mesh(new THREE.CylinderGeometry(.22,.3,h*.45,6),trm);
+    tr.position.set(x,h*.225,z); tr.castShadow=true; scene.add(tr);
+    const cn=new THREE.Mesh(new THREE.ConeGeometry(h*.36,h,7),tm);
+    cn.position.set(x,h*.45+h/2,z); cn.castShadow=true; scene.add(cn);
+  }
+})();
+
+// 高度上限提示環
+(function(){
+  const ring=new THREE.Mesh(new THREE.RingGeometry(58,60,64),
+    new THREE.MeshBasicMaterial({color:0xff8a52,transparent:true,opacity:.18,side:THREE.DoubleSide}));
+  ring.rotation.x=-Math.PI/2; ring.position.y=ALT_LIMIT; scene.add(ring);
+})();
+
+/* ============ 無人機模型 ============ */
+const drone=new THREE.Group(); scene.add(drone);
+const props=[];
+// 馬達順序：0 右前, 1 左前, 2 左後, 3 右後
+const ARM=[[ .55,-.55],[-.55,-.55],[-.55,.55],[ .55,.55]];  // x, z (機頭朝 -Z)
+const SPIN=[1,-1,1,-1];
+(function(){
+  const dark=new THREE.MeshStandardMaterial({color:0x22282e,roughness:.55,metalness:.35});
+  const body=new THREE.Mesh(new THREE.BoxGeometry(.62,.15,.78),dark);
+  body.position.y=.02; body.castShadow=true; drone.add(body);
+  const canopy=new THREE.Mesh(new THREE.SphereGeometry(.22,16,12),
+    new THREE.MeshStandardMaterial({color:0x1b2b3a,roughness:.2,metalness:.5}));
+  canopy.scale.set(1,.7,1.25); canopy.position.set(0,.13,-.16); drone.add(canopy);
+  // 電池
+  const bat=new THREE.Mesh(new THREE.BoxGeometry(.3,.12,.42),
+    new THREE.MeshStandardMaterial({color:0x3a2c55,roughness:.6}));
+  bat.position.set(0,-.09,.14); drone.add(bat);
+
+  ARM.forEach(function(a,i){
+    const front=a[1]<0;
+    const armMat=new THREE.MeshStandardMaterial({color:front?0xd8483c:0xe8e6e0,roughness:.6});
+    const len=Math.hypot(a[0],a[1]);
+    const arm=new THREE.Mesh(new THREE.BoxGeometry(.09,.06,len*2),armMat);
+    arm.position.set(a[0]/2,0,a[1]/2);
+    arm.rotation.y=Math.atan2(a[0],a[1]);
+    arm.scale.z=.5; arm.castShadow=true; drone.add(arm);
+
+    const mot=new THREE.Mesh(new THREE.CylinderGeometry(.09,.1,.14,12),
+      new THREE.MeshStandardMaterial({color:0x555b61,roughness:.35,metalness:.7}));
+    mot.position.set(a[0],.06,a[1]); mot.castShadow=true; drone.add(mot);
+
+    const p=new THREE.Group(); p.position.set(a[0],.15,a[1]); drone.add(p);
+    const blade=new THREE.MeshStandardMaterial({color:front?0xff9c8f:0xcfd6dc,
+      roughness:.4,transparent:true,opacity:.92});
+    for(let k=0;k<2;k++){
+      const b=new THREE.Mesh(new THREE.BoxGeometry(.5,.012,.075),blade);
+      b.position.x=(k?-1:1)*.26; b.rotation.z=(k?-1:1)*.14; p.add(b);
+    }
+    const hubm=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,.05,8),
+      new THREE.MeshStandardMaterial({color:0x2b3138}));
+    p.add(hubm);
+    props.push(p);
+  });
+  // 尾燈
+  const led=new THREE.Mesh(new THREE.SphereGeometry(.05,8,6),
+    new THREE.MeshBasicMaterial({color:0x66ff88}));
+  led.position.set(0,.04,.4); drone.add(led);
+})();
+
+/* ============ 關卡 ============ */
+const GATES=[
+  {p:[0,5,-6],ry:0},{p:[-12,8,-20],ry:.5},{p:[6,12,-34],ry:-.35},
+  {p:[22,7,-24],ry:1.25},{p:[16,14,-4],ry:2.05},{p:[0,4,10],ry:0}
+];
+const gates=GATES.map(function(g,i){
+  const grp=new THREE.Group();
+  const mat=new THREE.MeshStandardMaterial({color:0x8b949c,roughness:.6,emissive:0x000000});
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(2.4,.13,8,40),mat);
+  grp.add(ring);
+  for(let s=-1;s<=1;s+=2){
+    const pole=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,g.p[1],6),
+      new THREE.MeshStandardMaterial({color:0x6d757c,roughness:.8}));
+    pole.position.set(s*2.4,-g.p[1]/2,0); grp.add(pole);
+  }
+  grp.position.set(g.p[0],g.p[1],g.p[2]); grp.rotation.y=g.ry;
+  scene.add(grp);
+  return {grp:grp,mat:mat,prevZ:null,done:false,i:i};
+});
+
+/* ============ 狀態 ============ */
+const st={
+  pos:new V3(0,GND,8), vel:new V3(), q:new THREE.Quaternion(), om:new V3(),
+  motors:[0,0,0,0], mix:{t:0,r:0,p:0,y:0},
+  mode:1, cam:1, bat:100, crashes:0, dead:false, wind:0, windDir:.7,
+  lsY:-1, targetAlt:2, altI:0, gate:0, time:0, running:false, done:false,
+  roll:0,pitch:0,yaw:0,
+  // ---- AI 自駕層 ----
+  cmd:0, cmdName:'待命', autoOn:false, auFly:false, auAlt:2, auOrbit:false,
+  auPulse:0, piloted:true,
+  // ---- CSV 逐幀播放 ----
+  csvData:null, csvIdx:0, csvPlaying:false, csvAcc:0, csvFps:8
+};
+const inp={roll:0,pitch:0,yaw:0}; // -1..1
+
+function reset(full){
+  st.pos.set(0,GND,8); st.vel.set(0,0,0); st.q.identity(); st.om.set(0,0,0);
+  st.motors=[0,0,0,0]; st.dead=false; st.lsY=-1; st.altI=0; st.targetAlt=2;
+  st.cmd=0; st.auFly=false; st.auOrbit=false; st.piloted=true;
+  st.autoOn=false; inp.roll=0; inp.pitch=0; inp.yaw=0;
+  st.csvPlaying=false; st.csvIdx=0; st.csvAcc=0;
+  if(typeof refreshCmdUI==='function') refreshCmdUI();
+  if(typeof refreshCsvUI==='function' && st.csvData) refreshCsvUI();
+  const cp=$('csvPlay'); if(cp){ cp.classList.remove('on'); cp.textContent='▶ 播放'; }
+  const ab=$('cmdAuto'); if(ab){ ab.classList.remove('on'); ab.textContent='自動展示（循環送指令）'; }
+  if(full!==false){ st.bat=100; st.time=0; st.running=false; st.done=false; st.gate=0;
+    gates.forEach(function(g){g.done=false;g.prevZ=null;}); }
+  hideMsg();
+}
+
+/* ============ 輸入：鍵盤 ============ */
+const keys={};
+let manualFlag=false;
+const FLY_KEYS=['w','s','a','d','arrowup','arrowdown','arrowleft','arrowright'];
+addEventListener('keydown',function(e){
+  const k=e.key.toLowerCase();
+  if(['w','s','a','d','arrowup','arrowdown','arrowleft','arrowright',' '].indexOf(k)>=0) e.preventDefault();
+  if(!keys[k]){
+    if(k==='r') reset(true);
+    if(k==='m') setMode((st.mode+1)%3);
+    if(k==='1') setCam(1); if(k==='2') setCam(2); if(k==='3') setCam(3);
+  }
+  if(FLY_KEYS.indexOf(k)>=0) manualFlag=true;   // 飛行鍵 → 手動接管
+  keys[k]=true;
+});
+addEventListener('keyup',function(e){ keys[e.key.toLowerCase()]=false; });
+
+/* ============ 輸入：虛擬搖桿 ============ */
+function makePad(padId,knobId,onMove,onEnd){
+  const pad=document.getElementById(padId), knob=document.getElementById(knobId);
+  let id=null;
+  const R=()=>pad.getBoundingClientRect();
+  function upd(e){
+    const r=R(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+    const lim=r.width/2-16;
+    let dx=(e.clientX-cx)/lim, dy=(e.clientY-cy)/lim;
+    const m=Math.hypot(dx,dy); if(m>1){dx/=m;dy/=m;}
+    onMove(clamp(dx,-1,1),clamp(-dy,-1,1));
+  }
+  pad.addEventListener('pointerdown',function(e){ id=e.pointerId; pad.setPointerCapture(id); upd(e); });
+  pad.addEventListener('pointermove',function(e){ if(e.pointerId===id) upd(e); });
+  function end(e){ if(e.pointerId===id){ id=null; onEnd(); } }
+  pad.addEventListener('pointerup',end); pad.addEventListener('pointercancel',end);
+  return {knob:knob,set:function(x,y){ const r=R(), lim=r.width/2-16;
+    knob.style.transform='translate('+(x*lim)+'px,'+(-y*lim)+'px)'; }};
+}
+let padStickX=0;
+const padL=makePad('padL','knobL',function(x,y){ padStickX=x; st.lsY=y; manualFlag=true; },
+                   function(){ padStickX=0; if(st.mode===2) st.lsY=0; });
+const padR=makePad('padR','knobR',function(x,y){ inp.roll=x; inp.pitch=y; manualFlag=true; },
+                   function(){ inp.roll=0; inp.pitch=0; });
+
+/* ---- 搖桿可拖曳移動 + 鎖定位置 ---- */
+(function(){
+  const padEls={padL:document.getElementById('padL'), padR:document.getElementById('padR')};
+  const locked={padL:false, padR:false};
+
+  // 把 pad 固定到絕對 (left,top)，解除原本的 bottom/right 錨定
+  function place(id,left,top){
+    const el=padEls[id], r=el.getBoundingClientRect();
+    const mx=window.innerWidth-r.width, my=window.innerHeight-r.height;
+    left=Math.max(4,Math.min(left,mx-4));
+    top =Math.max(4,Math.min(top, my-4));
+    el.style.left=left+'px'; el.style.top=top+'px';
+    el.style.right='auto'; el.style.bottom='auto';
+  }
+  function save(){
+    const o={};
+    ['padL','padR'].forEach(function(id){
+      const el=padEls[id];
+      o[id]={left:el.style.left,top:el.style.top,locked:locked[id]};
+    });
+    try{ localStorage.setItem('dronePadPos',JSON.stringify(o)); }catch(e){}
+  }
+  function setLock(id,on){
+    locked[id]=on;
+    padEls[id].classList.toggle('locked',on);
+    padEls[id].querySelector('.lock').textContent=on?'🔒':'🔓';
+  }
+
+  // 拖曳：只有抓 grip 才移動整個搖桿
+  document.querySelectorAll('.grip').forEach(function(grip){
+    const id=grip.dataset.grip, el=padEls[id];
+    let active=false, dx=0, dy=0;
+    grip.addEventListener('pointerdown',function(e){
+      if(locked[id]) return;
+      active=true; el.classList.add('dragging');
+      grip.setPointerCapture(e.pointerId);
+      const r=el.getBoundingClientRect();
+      dx=e.clientX-r.left; dy=e.clientY-r.top;
+      e.preventDefault(); e.stopPropagation();
+    });
+    grip.addEventListener('pointermove',function(e){
+      if(!active) return;
+      place(id, e.clientX-dx, e.clientY-dy);
+      e.preventDefault();
+    });
+    function end(e){ if(active){ active=false; el.classList.remove('dragging'); save(); } }
+    grip.addEventListener('pointerup',end);
+    grip.addEventListener('pointercancel',end);
+  });
+
+  // 鎖定鈕
+  document.querySelectorAll('.lock').forEach(function(btn){
+    const id=btn.dataset.lock;
+    btn.addEventListener('pointerdown',function(e){ e.stopPropagation(); });
+    btn.addEventListener('click',function(e){
+      e.stopPropagation(); setLock(id,!locked[id]); save();
+    });
+  });
+
+  // 還原上次位置
+  try{
+    const saved=JSON.parse(localStorage.getItem('dronePadPos')||'null');
+    if(saved){
+      ['padL','padR'].forEach(function(id){
+        const s=saved[id]; if(!s) return;
+        if(s.left&&s.top){ padEls[id].style.left=s.left; padEls[id].style.top=s.top;
+          padEls[id].style.right='auto'; padEls[id].style.bottom='auto'; }
+        if(s.locked) setLock(id,true);
+      });
+    }
+  }catch(e){}
+
+  // 視窗縮放時把跑出畫面的搖桿拉回來
+  window.addEventListener('resize',function(){
+    ['padL','padR'].forEach(function(id){
+      const el=padEls[id];
+      if(el.style.left&&el.style.left!=='auto'){
+        place(id, parseFloat(el.style.left), parseFloat(el.style.top));
+      }
+    });
+  });
+})();
+
+function readInput(dt){
+  // 右搖桿：鍵盤覆寫 / 回中
+  const kp=(keys['arrowup']?1:0)-(keys['arrowdown']?1:0);
+  const kr=(keys['arrowright']?1:0)-(keys['arrowleft']?1:0);
+  if(kp||kr){ inp.pitch=lerpTo(inp.pitch,kp,dt,8); inp.roll=lerpTo(inp.roll,kr,dt,8); }
+  // 偏航
+  const ky=(keys['d']?1:0)-(keys['a']?1:0);
+  const yawTarget = ky ? ky : padStickX;
+  inp.yaw=lerpTo(inp.yaw,yawTarget,dt,10);
+  // 左搖桿垂直＝油門
+  const kt=(keys['w']?1:0)-(keys['s']?1:0);
+  if(kt) st.lsY=clamp(st.lsY+kt*dt*1.4,-1,1);
+  else if(st.mode===2 && !kt) st.lsY=lerpTo(st.lsY,0,dt,9);
+}
+function lerpTo(a,b,dt,k){ return a+(b-a)*(1-Math.exp(-k*dt)); }
+
+/* ============ AI 指令解碼（與 YOLO 位元編碼同一套思維）============ */
+/* 每個 bit 代表一個偵測類別 → 對應一個飛行動作              */
+/*   bit0 (值1) = 懸停        bit1 (值2) = 升高             */
+/*   bit2 (值4) = 繞行        多個 bit 可用 OR 疊加          */
+const BITS=[
+  {mask:1, zh:'懸停', en:'HOVER'},
+  {mask:2, zh:'升高', en:'CLIMB'},
+  {mask:4, zh:'繞行', en:'ORBIT'}
+];
+function decodeCommand(v){
+  v=clamp(Math.round(v)||0,0,7);
+  st.cmd=v;
+  if(v===0){ st.auFly=false; st.auOrbit=false; st.cmdName='降落 / 待命'; }
+  else{
+    st.auFly=true;
+    st.auAlt = (v&2) ? 12 : 4;          // 升高 → 12m，否則維持低空懸停 4m
+    st.auOrbit = !!(v&4);               // 繞行
+    const names=[]; BITS.forEach(function(b){ if(v&b.mask) names.push(b.zh); });
+    st.cmdName=names.join(' + ')||'待命';
+  }
+}
+// 使用者按「送出」：解碼 + 交給自駕執行
+function applyCommand(v){
+  decodeCommand(v);
+  st.piloted=false;
+  if(st.cmd!==0 && st.mode!==2) setMode(2);  // 自駕用定高當穩定基準
+  refreshCmdUI();
+}
+// 靜默解碼（手動接管時清除指令，不搶模式）
+function applyCmdSilent(v){ decodeCommand(v); refreshCmdUI(); }
+
+// 手動介入旗標：由搖桿/飛行鍵事件設定（見下方），每幀讀取後清除
+function manualTouched(){ const t=manualFlag; manualFlag=false; return t; }
+
+/* 自駕控制器：由程式推搖桿去達成目標（物理照常跑，學生看得到傾斜與馬達變化）*/
+const ORBIT_C=new V3(0,0,-8), ORBIT_R=7;   // 繞行圓心與半徑（空曠區）
+function autopilot(dt){
+  const alt=st.pos.y-GND;
+
+  if(!st.auFly){                 // 指令 0：降落
+    st.targetAlt=0;
+    st.lsY = alt>0.25 ? -0.5 : 0;
+    inp.roll=lerpTo(inp.roll,0,dt,4);
+    inp.pitch=lerpTo(inp.pitch,0,dt,4);
+    inp.yaw=lerpTo(inp.yaw,0,dt,4);
+    return;
+  }
+
+  // 有指令：定高模式維持目標高度
+  st.targetAlt=st.auAlt; st.lsY=0;
+
+  if(st.auOrbit){
+    // 繞行：朝圓上的「前方一點」飛，形成穩定圓周（位置控制，不會撞建物）
+    const dx=st.pos.x-ORBIT_C.x, dz=st.pos.z-ORBIT_C.z;
+    const ang=Math.atan2(dz,dx);
+    const aheadX=ORBIT_C.x+Math.cos(ang+0.5)*ORBIT_R;
+    const aheadZ=ORBIT_C.z+Math.sin(ang+0.5)*ORBIT_R;
+    flyTo(aheadX,aheadZ,dt);
+  }else{
+    // 懸停：回到場地中央上方定點
+    flyTo(0,0,dt);
+  }
+}
+
+// 位置控制：把世界座標的目標點，換算成該推多少 pitch/roll/yaw（機頭相對）
+function flyTo(tx,tz,dt){
+  const ex=tx-st.pos.x, ez=tz-st.pos.z;
+  const dist=Math.hypot(ex,ez);
+  // 期望速度方向（世界）→ 轉到機身座標
+  const yaw=st.yaw;
+  const cos=Math.cos(yaw), sin=Math.sin(yaw);
+  // 機身前方為 -Z；把世界誤差旋到機身座標
+  const fx =  ex*cos - ez*sin;   // 右
+  const fz =  ex*sin + ez*cos;   // 前後
+  const gain=0.28;
+  const pitchT=clamp(-fz*gain,-0.6,0.6);  // 前方誤差 → 前傾
+  const rollT =clamp( fx*gain,-0.6,0.6);  // 右方誤差 → 右滾
+  inp.pitch=lerpTo(inp.pitch, dist<0.4?0:pitchT, dt,3);
+  inp.roll =lerpTo(inp.roll,  dist<0.4?0:rollT,  dt,3);
+  // 讓機頭朝飛行方向（繞行時看起來更自然）
+  if(dist>1.2){
+    let want=Math.atan2(ex,-ez);        // 目標方位（機頭朝 -Z 為 0）
+    let d=want-st.yaw;
+    while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI;
+    inp.yaw=lerpTo(inp.yaw,clamp(d*0.9,-1,1),dt,3);
+  }else inp.yaw=lerpTo(inp.yaw,0,dt,3);
+}
+
+/* 自動展示：每 5 秒循環送一個指令，課堂免手動 */
+const AUTO_SEQ=[1,2,4,3];
+let autoIdx=0;
+function autoDemo(dt){
+  if(!st.autoOn) return;
+  st.auPulse+=dt;
+  if(st.auPulse>=5){ st.auPulse=0;
+    autoIdx=(autoIdx+1)%AUTO_SEQ.length;
+    applyCommand(AUTO_SEQ[autoIdx]);
+  }
+}
+
+/* CSV 逐幀播放：照 commands.csv 一幀一幀送指令 */
+function csvPlayback(dt){
+  if(!st.csvPlaying || !st.csvData) return;
+  st.csvAcc+=dt;
+  const spf=1/st.csvFps;          // 每幀秒數
+  while(st.csvAcc>=spf && st.csvPlaying){
+    st.csvAcc-=spf;
+    if(st.csvIdx>=st.csvData.length){ csvStop(true); return; }
+    const row=st.csvData[st.csvIdx];
+    applyCommand(row.cmd);        // 用同一套指令機制，物理照常跑
+    st.csvIdx++;
+    refreshCsvUI();
+  }
+}
+
+/* ============ 飛控 + 物理 ============ */
+const upBody=new V3(0,1,0), tmpV=new V3(), euler=new THREE.Euler();
+function step(dt){
+  if(st.dead) return;
+
+  // 姿態解算（顯示與控制用）
+  euler.setFromQuaternion(st.q,'YXZ');
+  st.pitch=euler.x; st.roll=-euler.z; st.yaw=-euler.y;
+  const rollRate=-st.om.z, pitchRate=st.om.x, yawRate=-st.om.y;
+
+  // ---- 姿態控制器 ----
+  let rT,pT,yT;
+  if(st.mode===0){                                  // 手動：搖桿=角速度
+    rT=clamp(0.42*(inp.roll*MAX_RATE-rollRate),-1,1);
+    pT=clamp(0.42*(inp.pitch*MAX_RATE-pitchRate),-1,1);
+  }else{                                            // 自穩/定高：搖桿=傾角
+    rT=clamp(6*(inp.roll*MAX_ANGLE-st.roll)-1.2*rollRate,-1,1);
+    pT=clamp(6*(inp.pitch*MAX_ANGLE-st.pitch)-1.2*pitchRate,-1,1);
+  }
+  yT=clamp(0.6*(inp.yaw*MAX_YAW-yawRate),-1,1);
+
+  // ---- 油門 ----
+  const up=upBody.clone().applyQuaternion(st.q);
+  let thr;
+  if(st.mode===2){
+    const alt=st.pos.y-GND;
+    let climb;
+    if(Math.abs(st.lsY)<0.06){ climb=clamp(0.9*(st.targetAlt-alt),-2.5,2.5); }
+    else { climb=st.lsY*3.2; st.targetAlt=alt; }
+    const cs=Math.max(0.5,up.y);
+    st.altI=clamp(st.altI+0.03*(climb-st.vel.y)*dt,-.18,.18);
+    thr=HOVER/cs+0.13*(climb-st.vel.y)+st.altI;
+  }else{
+    thr=(st.lsY+1)/2;
+  }
+  // 低電量限制出力
+  if(st.bat<=0) thr=Math.min(thr,HOVER*0.82);
+  thr=clamp(thr,0,1);
+
+  // ---- 混控 ----
+  const m=st.motors;
+  m[0]=clamp(thr-rT-pT+yT,0,1);   // 右前
+  m[1]=clamp(thr+rT-pT-yT,0,1);   // 左前
+  m[2]=clamp(thr+rT+pT+yT,0,1);   // 左後
+  m[3]=clamp(thr-rT+pT-yT,0,1);   // 右後
+  st.mix.t=thr; st.mix.r=rT; st.mix.p=pT; st.mix.y=yT;
+
+  // ---- 由實際馬達值回推力與力矩（含飽和效應）----
+  const avg=(m[0]+m[1]+m[2]+m[3])/4;
+  const rA=((m[1]+m[2])-(m[0]+m[3]))/4;
+  const pA=((m[2]+m[3])-(m[0]+m[1]))/4;
+  const yA=((m[0]+m[2])-(m[1]+m[3]))/4;
+
+  st.om.x+= ( pA*TQ - ROT_DAMP*st.om.x)*dt;
+  st.om.y+= (-yA*TQ_YAW - ROT_DAMP*st.om.y)*dt;
+  st.om.z+= (-rA*TQ - ROT_DAMP*st.om.z)*dt;
+
+  const dq=new THREE.Quaternion(st.om.x*dt*.5,st.om.y*dt*.5,st.om.z*dt*.5,1);
+  st.q.multiply(dq).normalize();
+
+  // ---- 平移 ----
+  const acc=up.clone().multiplyScalar(avg*MAX_THRUST);
+  acc.y-=G;
+  const w=new V3(Math.sin(st.windDir),0,Math.cos(st.windDir)).multiplyScalar(st.wind);
+  const rel=tmpV.copy(st.vel).sub(w);
+  acc.x-=DRAG_H*rel.x; acc.z-=DRAG_H*rel.z; acc.y-=DRAG_V*st.vel.y;
+  st.vel.addScaledVector(acc,dt);
+  st.pos.addScaledVector(st.vel,dt);
+
+  // 電量
+  st.bat=Math.max(0,st.bat-(0.05+0.15*(avg/HOVER))*dt);
+
+  // 風向緩慢變化
+  st.windDir+=dt*0.05;
+
+  // ---- 地面 ----
+  if(st.pos.y<GND){
+    const impact=-st.vel.y, tilt=Math.acos(clamp(up.y,-1,1));
+    if(impact>4.6 || (impact>1.6&&tilt>0.75)){ crash('墜機','觸地衝擊過大，按 R 重新起飛'); return; }
+    st.pos.y=GND; st.vel.y=Math.max(0,st.vel.y);
+    st.vel.x*=.72; st.vel.z*=.72;
+    if(avg<HOVER*.92){ st.om.multiplyScalar(.75);
+      st.q.slerp(new THREE.Quaternion(),1-Math.exp(-6*dt)); }
+  }
+  // ---- 建物碰撞 ----
+  for(let i=0;i<obstacles.length;i++){
+    const o=obstacles[i];
+    if(st.pos.y<o.h+.3 && Math.abs(st.pos.x-o.x)<o.hx+.55 && Math.abs(st.pos.z-o.z)<o.hz+.55){
+      crash('撞擊障礙物','注意建物高度與距離，按 R 重新起飛'); return;
+    }
+  }
+  // 邊界
+  if(Math.hypot(st.pos.x,st.pos.z)>420){ crash('飛出範圍','已超出可視距離，按 R 重新起飛'); return; }
+
+  // ---- 關卡 ----
+  if(!st.running && st.pos.y-GND>0.6){ st.running=true; }
+  if(st.running && !st.done) st.time+=dt;
+  const g=gates[st.gate];
+  if(g&&!st.done){
+    const loc=g.grp.worldToLocal(st.pos.clone());
+    const rad=Math.hypot(loc.x,loc.y);
+    if(g.prevZ!==null && rad<2.35 && ((g.prevZ>0&&loc.z<=0)||(g.prevZ<0&&loc.z>=0))){
+      g.done=true; st.gate++;
+      if(st.gate>=gates.length){ st.done=true; showMsg('完成','六道關卡用時 '+fmtT(st.time),false); }
+      else showMsg('通過 '+st.gate+'/'+gates.length,'',false,900);
+    }
+    g.prevZ=loc.z;
+  }
+
+  // 螺旋槳轉動
+  for(let i=0;i<4;i++) props[i].rotation.y+=SPIN[i]*(6+m[i]*95)*dt;
+}
+function crash(t,s){
+  st.dead=true; st.crashes++; st.vel.set(0,0,0); st.om.set(0,0,0);
+  showMsg(t,s,true);
+}
+
+/* ============ 攝影機 ============ */
+const camPos=new V3(0,4,18), camLook=new V3();
+function updCam(dt){
+  const k=1-Math.exp(-6*dt);
+  if(st.cam===2){
+    const off=new V3(0,.18,-.28).applyQuaternion(st.q);
+    camera.position.copy(st.pos).add(off);
+    camera.quaternion.copy(st.q);
+    camera.rotateX(12*D2R);
+  }else if(st.cam===3){
+    camera.position.set(-4,3.4,24);
+    camLook.lerp(st.pos,k); camera.lookAt(camLook);
+  }else{
+    const back=new V3(0,0,1).applyAxisAngle(new V3(0,1,0),st.yaw*-1);
+    const want=st.pos.clone().addScaledVector(back,6.2); want.y+=2.4;
+    camPos.lerp(want,k); camera.position.copy(camPos);
+    camLook.lerp(st.pos,k); camera.lookAt(camLook);
+  }
+}
+
+/* ============ UI ============ */
+const $=function(id){return document.getElementById(id);};
+const MODES=['手動','自穩','定高'];
+function setMode(i){
+  if(i===2 && st.mode!==2) st.lsY=0;
+  if(i!==2 && st.mode===2) st.lsY=clamp(st.mix.t*2-1,-1,1);
+  st.mode=i; st.altI=0; st.targetAlt=st.pos.y-GND;
+  for(let k=0;k<3;k++) $('mode'+k).classList.toggle('on',k===i);
+  $('modeName').textContent=MODES[i];
+  const alt=(i===2);
+  $('tagLU').textContent=alt?'上升':'油門 ↑';
+  $('tagLD').textContent=alt?'下降':'油門 ↓';
+}
+function setCam(i){ st.cam=i; for(let k=1;k<=3;k++) $('cam'+k).classList.toggle('on',k===i); }
+$('mode0').onclick=()=>setMode(0); $('mode1').onclick=()=>setMode(1); $('mode2').onclick=()=>setMode(2);
+$('cam1').onclick=()=>setCam(1); $('cam2').onclick=()=>setCam(2); $('cam3').onclick=()=>setCam(3);
+$('btnReset').onclick=()=>reset(true);
+$('btnMix').onclick=function(){ const p=$('mix'); p.classList.toggle('open');
+  this.classList.toggle('on',p.classList.contains('open')); };
+const WINDS=[0,2,4,6,8];
+let wi=0;
+$('btnWind').onclick=function(){ wi=(wi+1)%WINDS.length; st.wind=WINDS[wi];
+  this.textContent='風速 '+st.wind; this.classList.toggle('on',st.wind>0); };
+$('btnDoc').onclick=function(){ $('doc').classList.remove('hide'); };
+$('docGo').onclick=function(){ $('doc').classList.add('hide'); };
+
+/* ---- AI 指令面板 ---- */
+function refreshCmdUI(){
+  // 位元圖
+  let bm='';
+  for(let i=2;i>=0;i--){
+    const on=(st.cmd>>i)&1;
+    bm+='<div class="bt '+(on?'on':'off')+'"><div class="bn">'+on+'</div>'
+       +'<div class="bl">bit'+i+'<br>'+BITS[i].zh+'</div></div>';
+  }
+  $('bitmap').innerHTML=bm;
+  $('cmdNow').textContent='目前指令：'+st.cmd+'（'+(st.cmdName||'待命')+'）';
+  // chip 高亮
+  document.querySelectorAll('.chip').forEach(function(c){
+    c.classList.toggle('on',+c.dataset.c===st.cmd);
+  });
+  $('cmdIn').value=st.cmd;
+}
+$('cmdSend').onclick=function(){ applyCommand(+$('cmdIn').value); };
+$('cmdIn').addEventListener('keydown',function(e){ if(e.key==='Enter') applyCommand(+this.value); });
+document.querySelectorAll('.chip').forEach(function(c){
+  c.onclick=function(){ applyCommand(+c.dataset.c); };
+});
+$('cmdAuto').onclick=function(){
+  st.autoOn=!st.autoOn; this.classList.toggle('on',st.autoOn);
+  this.textContent=st.autoOn?'停止自動展示':'自動展示（循環送指令）';
+  st.auPulse=0;
+  if(st.autoOn) applyCommand(1);
+};
+refreshCmdUI();
+
+/* ---- CSV 載入與逐幀播放 ---- */
+// 解析 commands.csv：接受有無標題列，取 command 欄（或第二欄，或唯一一欄）
+function parseCsv(text){
+  const lines=text.split(/\r?\n/).map(function(s){return s.trim();}).filter(function(s){return s.length;});
+  if(!lines.length) return [];
+  let start=0, cmdCol=null, frameCol=null;
+  const head=lines[0].toLowerCase().split(',').map(function(s){return s.trim();});
+  if(isNaN(parseInt(head[0],10)) || head.indexOf('command')>=0){   // 第一列是標題
+    start=1;
+    cmdCol=head.indexOf('command'); frameCol=head.indexOf('frame');
+  }
+  const rows=[];
+  for(let i=start;i<lines.length;i++){
+    const parts=lines[i].split(',').map(function(s){return s.trim();});
+    let cmd;
+    if(cmdCol!=null && cmdCol>=0) cmd=parseInt(parts[cmdCol],10);
+    else if(parts.length>=2) cmd=parseInt(parts[1],10);   // 預設第二欄是 command
+    else cmd=parseInt(parts[0],10);                        // 只有一欄
+    if(isNaN(cmd)) continue;
+    const fr=(frameCol!=null&&frameCol>=0)?parseInt(parts[frameCol],10):rows.length+1;
+    rows.push({frame:isNaN(fr)?rows.length+1:fr, cmd:clamp(cmd,0,7)});
+  }
+  return rows;
+}
+
+function loadCsvText(text,name){
+  const rows=parseCsv(text);
+  if(!rows.length){ showMsg('CSV 讀取失敗','找不到有效的指令欄位（command）',true,2200); return; }
+  st.csvData=rows; st.csvIdx=0; st.csvPlaying=false; st.csvAcc=0;
+  $('csvName').textContent=name||'commands.csv';
+  $('csvCount').textContent=rows.length+' 幀';
+  $('csvPanel').classList.add('on');
+  $('csvPlay').classList.remove('on'); $('csvPlay').textContent='▶ 播放';
+  refreshCsvUI();
+  showMsg('已載入 '+rows.length+' 幀','按「播放」讓無人機照 YOLO 結果飛',false,1600);
+}
+
+function refreshCsvUI(){
+  if(!st.csvData) return;
+  const n=st.csvData.length, i=Math.min(st.csvIdx,n);
+  $('csvBar').style.width=(n?i/n*100:0)+'%';
+  const cur=st.csvData[Math.min(st.csvIdx,n-1)];
+  $('csvFrame').textContent='幀 '+i+' / '+n;
+  $('csvCmd').textContent='指令 '+(cur?cur.cmd:'—');
+}
+
+function csvPlay(){
+  if(!st.csvData) return;
+  if(st.csvIdx>=st.csvData.length){ st.csvIdx=0; st.csvAcc=0; }  // 播完再按＝重頭
+  st.csvPlaying=true; st.piloted=false; st.autoOn=false;
+  $('cmdAuto').classList.remove('on'); $('cmdAuto').textContent='自動展示（循環送指令）';
+  $('csvPlay').classList.add('on'); $('csvPlay').textContent='❚❚ 暫停';
+}
+function csvPause(){
+  st.csvPlaying=false;
+  $('csvPlay').classList.remove('on'); $('csvPlay').textContent='▶ 播放';
+}
+function csvStop(finished){
+  st.csvPlaying=false; st.csvIdx=0; st.csvAcc=0;
+  $('csvPlay').classList.remove('on'); $('csvPlay').textContent='▶ 播放';
+  refreshCsvUI();
+  if(finished){ applyCommand(0); showMsg('播放完成','無人機降落待命',false,1400); }
+}
+
+$('csvFile').addEventListener('change',function(e){
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=function(){ loadCsvText(r.result,f.name); };
+  r.readAsText(f);
+});
+// 拖放
+const drop=$('csvDrop');
+['dragenter','dragover'].forEach(function(ev){
+  drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.add('over'); });
+});
+['dragleave','drop'].forEach(function(ev){
+  drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.remove('over'); });
+});
+drop.addEventListener('drop',function(e){
+  const f=e.dataTransfer.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=function(){ loadCsvText(r.result,f.name); };
+  r.readAsText(f);
+});
+$('csvPlay').onclick=function(){ if(st.csvPlaying) csvPause(); else csvPlay(); };
+$('csvStop').onclick=function(){ csvStop(false); applyCommand(0); };
+$('csvSpeed').addEventListener('change',function(){ st.csvFps=parseInt(this.value,10); });
+
+let msgT=0;
+function showMsg(big,sub,isWarn,ms){
+  $('msgBig').textContent=big; $('msgSub').textContent=sub||'';
+  $('msgBig').style.color=isWarn?'var(--warn)':'var(--osd)';
+  $('msg').classList.add('show'); msgT=ms?ms/1000:0;
+}
+function hideMsg(){ $('msg').classList.remove('show'); msgT=0; }
+function fmtT(t){ const m=Math.floor(t/60), s=t-m*60;
+  return String(m).padStart(2,'0')+':'+(s<10?'0':'')+s.toFixed(1); }
+
+const SIGN=function(v){ return v>=0?'+':'−'; };
+const PCT=function(v){ return Math.round(Math.abs(v)*100); };
+const MN=['右前','左前','左後','右後'];
+const MS=[[-1,-1,+1],[+1,-1,-1],[+1,+1,+1],[-1,+1,-1]]; // roll,pitch,yaw 係數
+
+let uiAcc=0;
+function updUI(dt){
+  uiAcc+=dt; if(uiAcc<0.07) return; uiAcc=0;
+
+  // 姿態儀
+  $('aiIn').style.transform='rotate('+(-st.roll*R2D)+'deg) translateY('+(st.pitch*R2D*1.1)+'px)';
+  let hd=(st.yaw*R2D)%360; if(hd<0) hd+=360;
+  $('hdg').textContent='機頭 '+String(Math.round(hd)).padStart(3,'0')+'°';
+
+  const alt=st.pos.y-GND;
+  $('vAlt').innerHTML=alt.toFixed(1)+'<small>m</small>';
+  $('vAlt').style.color=alt>ALT_LIMIT?'var(--warn)':'var(--osd)';
+  $('vSpd').innerHTML=Math.hypot(st.vel.x,st.vel.z).toFixed(1)+'<small>m/s</small>';
+  $('vVs').innerHTML=(st.vel.y>=0?'+':'')+st.vel.y.toFixed(1)+'<small>m/s</small>';
+  const up=upBody.clone().applyQuaternion(st.q);
+  $('vTilt').innerHTML=Math.round(Math.acos(clamp(up.y,-1,1))*R2D)+'<small>°</small>';
+  $('vBat').innerHTML=Math.round(st.bat)+'<small>%</small>';
+  $('batBar').firstChild.style.width=st.bat+'%';
+  $('batBar').classList.toggle('low',st.bat<20);
+
+  $('vGate').textContent=st.gate+'/'+gates.length;
+  $('vTime').textContent=fmtT(st.time);
+  $('vCrash').textContent=st.crashes;
+
+  // 馬達
+  let eq='';
+  for(let i=0;i<4;i++){
+    const v=st.motors[i];
+    $('b'+i).style.height=(v*100)+'%';
+    $('p'+i).textContent=Math.round(v*100)+'%';
+    $('p'+i).parentNode.classList.toggle('hi',v>0.97);
+    const c=MS[i], r=c[0]*st.mix.r, p=c[1]*st.mix.p, y=c[2]*st.mix.y;
+    eq+='<b>'+MN[i]+'</b> '+PCT(st.mix.t)
+      +' <span class="'+(r>=0?'p':'n')+'">'+SIGN(r)+PCT(r)+'</span>滾'
+      +' <span class="'+(p>=0?'p':'n')+'">'+SIGN(p)+PCT(p)+'</span>俯'
+      +' <span class="'+(y>=0?'p':'n')+'">'+SIGN(y)+PCT(y)+'</span>偏'
+      +' = <span class="r">'+Math.round(v*100)+'%</span><br>';
+  }
+  $('eq').innerHTML=eq;
+
+  // 搖桿視覺
+  padL.set(inp.yaw,st.lsY);
+  padR.set(inp.roll,inp.pitch);
+
+  // 關卡顏色
+  gates.forEach(function(g){
+    const col=g.done?0x4f9c5c:(g.i===st.gate?0xffb547:0x8b949c);
+    g.mat.color.setHex(col);
+    g.mat.emissive.setHex(g.i===st.gate?0x6b4510:0x000000);
+  });
+
+  if(st.bat<=0 && !st.dead) showMsg('電量耗盡','出力已受限，請立即下降降落',true);
+  else if(alt>ALT_LIMIT && !st.dead) showMsg('超過高度上限','已高於 '+ALT_LIMIT+' 公尺參考上限',true,1200);
+}
+
+/* ============ 主迴圈 ============ */
+function resize(){
+  const w=innerWidth,h=innerHeight;
+  renderer.setSize(w,h,false);
+  camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize); resize();
+setMode(1); setCam(1);
+
+let last=performance.now();
+function loop(now){
+  let dt=(now-last)/1000; last=now;
+  dt=Math.min(dt,0.05);
+  if(msgT>0){ msgT-=dt; if(msgT<=0) hideMsg(); }
+  autoDemo(dt);
+  csvPlayback(dt);
+  // 手動碰搖桿或按鍵就立刻交還控制權；否則自駕接管
+  if(manualTouched()){ st.piloted=true; st.autoOn=false; if(st.csvPlaying) csvStop(false); applyCmdSilent(0); }
+  if(st.piloted) readInput(dt);
+  else autopilot(dt);
+  const sub=3, sdt=dt/sub;
+  for(let i=0;i<sub;i++) step(sdt);
+  drone.position.copy(st.pos); drone.quaternion.copy(st.q);
+  updCam(dt); updUI(dt);
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
